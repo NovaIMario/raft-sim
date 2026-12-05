@@ -1,0 +1,271 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>raft-sim</title>
+<meta name="description" content="A Raft key-value store tested by deterministic simulation: network faults, crashes, clocks and clients all come from one seed, so every failure replays exactly. Watch runs, break the cluster, and see six injected bugs caught and shrunk.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='7' r='5' fill='%232a78d6'/%3E%3Ccircle cx='6' cy='24' r='5' fill='%23898781'/%3E%3Ccircle cx='26' cy='24' r='5' fill='%23898781'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <h1>raft-sim</h1>
+    <p>A Raft key-value store, and a simulator that tries to break it. The network, the clocks, crashes and the clients all come from one seed, so any failure replays exactly, here in your browser. Watch a run, break the cluster yourself, or replay one of six bugs being caught.</p>
+  </div>
+  <div class="controls">
+    <a class="btn" href="https://github.com/NovaIMario/raft-sim">Source on GitHub</a>
+    <button class="btn" id="theme" type="button">Dark theme</button>
+  </div>
+</header>
+
+<main>
+  <section id="sim" aria-labelledby="sim-title">
+    <h2 id="sim-title" class="sr-only">The simulator</h2>
+    <div class="bar">
+      <label class="field">
+        <span>Scenario</span>
+        <select id="scenario"></select>
+      </label>
+      <label class="field seed">
+        <span>Seed</span>
+        <input id="seed" type="number" min="1" step="1" value="1" inputmode="numeric">
+      </label>
+      <div class="playbox">
+        <button class="btn primary" id="play" type="button" aria-pressed="false">Play</button>
+        <button class="btn" id="step" type="button" title="Process the next event (→ key)">Next event</button>
+      </div>
+      <div class="field">
+        <span id="speed-label">Speed</span>
+        <div class="seg" id="speed" role="group" aria-labelledby="speed-label">
+          <button type="button" data-speed="0.02" aria-pressed="false">×0.02</button>
+          <button type="button" data-speed="0.1" aria-pressed="true">×0.1</button>
+          <button type="button" data-speed="0.5" aria-pressed="false">×0.5</button>
+          <button type="button" data-speed="2" aria-pressed="false">×2</button>
+        </div>
+      </div>
+    </div>
+    <p class="sc-note" id="sc-note"></p>
+
+    <div class="timeline">
+      <div class="clock"><b id="time">0.000 s</b> <span id="time-end"></span></div>
+      <div class="scrubwrap">
+        <input id="scrub" type="range" min="0" max="1000" step="1" value="0" aria-label="Simulated time, in milliseconds">
+        <div class="marks" id="marks" aria-hidden="true"></div>
+      </div>
+      <button class="btn" id="jump" type="button" hidden>Jump to the failure</button>
+    </div>
+    <p class="marks-key"><span class="mark-key m-fault"></span>fault <span class="mark-key m-hand"></span>yours <span class="mark-key m-bad"></span>a check fails</p>
+
+    <div class="banner" id="banner" role="alert" hidden>
+      <svg class="icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z" class="ic-bad"/><path d="M10 8v4.5M10 14.8v.1" class="ic-mark"/></svg>
+      <div>
+        <p class="banner-title" id="banner-title"></p>
+        <p id="banner-text"></p>
+        <div class="banner-actions">
+          <button class="btn" id="banner-ops" type="button">Show the operations</button>
+          <button class="btn" id="banner-go" type="button">Keep playing</button>
+        </div>
+      </div>
+    </div>
+
+    <div class="kpis">
+      <div class="tile" id="t-leader"><div class="label">Leader</div><div class="value">–</div><div class="sub"></div></div>
+      <div class="tile" id="t-servers"><div class="label">Servers up</div><div class="value">–</div><div class="sub"></div></div>
+      <div class="tile" id="t-commit"><div class="label">Entries committed</div><div class="value">–</div><div class="sub"></div></div>
+      <div class="tile" id="t-ops"><div class="label">Client operations done</div><div class="value">–</div><div class="sub"></div></div>
+      <div class="tile" id="t-wire"><div class="label">Messages on the wire</div><div class="value">–</div><div class="sub"></div></div>
+      <div class="tile is-good" id="t-checks">
+        <div class="label">Safety checks</div>
+        <div class="value">
+          <svg class="icon good-icon" viewBox="0 0 20 20" aria-hidden="true"><circle cx="10" cy="10" r="9" class="ic-good"/><path d="m5.8 10.2 2.8 2.8 5.6-5.8" class="ic-mark"/></svg>
+          <svg class="icon bad-icon" viewBox="0 0 20 20" aria-hidden="true"><path d="M10 2 19 18H1Z" class="ic-bad"/><path d="M10 8v4.5M10 14.8v.1" class="ic-mark"/></svg>
+          <span>all passing</span>
+        </div>
+        <div class="sub"></div>
+      </div>
+    </div>
+
+    <div class="stage">
+      <figure class="card cluster-card">
+        <div class="card-head">
+          <figcaption>The cluster</figcaption>
+          <span class="hint">Click a server to crash or restart it</span>
+        </div>
+        <svg id="cluster" class="cluster" role="group" aria-label="Servers, clients and the messages between them"></svg>
+        <div class="faults" role="group" aria-label="Inject a fault">
+          <button class="btn small" type="button" data-fault="crash-leader">Crash the leader</button>
+          <button class="btn small" type="button" data-fault="isolate">Cut off the leader</button>
+          <button class="btn small" type="button" data-fault="split">Split the network</button>
+          <button class="btn small" type="button" data-fault="heal">Heal the network</button>
+          <button class="btn small" type="button" data-fault="repair">Repair everything</button>
+        </div>
+        <ul class="legend" aria-label="Legend">
+          <li><span class="sw node-leader"></span>leader</li>
+          <li><span class="sw node-candidate"></span>candidate</li>
+          <li><span class="sw node-pre"></span>pre-candidate</li>
+          <li><span class="sw node-follower"></span>follower</li>
+          <li><span class="sw node-down"></span>down</li>
+          <li><span class="sw line-cut"></span>cut link</li>
+        </ul>
+        <ul class="legend" aria-label="Message legend">
+          <li><span class="sw dot-rep"></span>log replication</li>
+          <li><span class="sw dot-vote"></span>votes</li>
+          <li><span class="sw dot-cli"></span>client requests</li>
+          <li><span class="sw dot-reply"></span>hollow: a reply</li>
+        </ul>
+      </figure>
+      <div class="card feed-card">
+        <div class="card-head"><h3>What happened</h3></div>
+        <div class="feed-box scroll" tabindex="0" aria-label="Event feed"><ol class="feed" id="feed"></ol></div>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <h3>The servers' logs</h3>
+        <span class="hint">The latest entries, lined up by index. The number in each box is the term it was written in.</span>
+      </div>
+      <div class="logs" id="logs" aria-label="Each server's log"></div>
+      <ul class="legend">
+        <li><span class="sw cell-c"></span>committed</li>
+        <li><span class="sw cell-u"></span>not committed yet</li>
+        <li><span class="sw cell-noop"></span>a leader's no-op</li>
+        <li><span class="sw cell-snap"></span>compacted into a snapshot</li>
+      </ul>
+    </div>
+
+    <div class="card" id="ops-card">
+      <div class="card-head">
+        <h3>Client operations</h3>
+        <div class="seg" id="span" role="group" aria-label="Time window">
+          <button type="button" data-span="500" aria-pressed="false">0.5 s</button>
+          <button type="button" data-span="2000" aria-pressed="true">2 s</button>
+          <button type="button" data-span="1e9" aria-pressed="false">Whole run</button>
+        </div>
+      </div>
+      <div class="hist-wrap"><svg id="history" class="history" role="img" aria-label="Each client's operations over time"></svg></div>
+      <ul class="legend">
+        <li><span class="sw op-ok"></span>completed</li>
+        <li><span class="sw op-open"></span>waiting for an answer</li>
+        <li><span class="sw op-info"></span>gave up: may or may not have happened</li>
+        <li><span class="sw op-bad"></span>no valid order explains it</li>
+      </ul>
+      <p class="verdict" id="verdict"></p>
+      <details class="table-view" id="ops-table">
+        <summary>The operations in this window, as a table</summary>
+        <div class="scroll">
+          <table>
+            <thead><tr><th scope="col">Client</th><th scope="col">Operation</th><th scope="col">Result</th><th scope="col" class="num">Called (s)</th><th scope="col" class="num">Returned (s)</th><th scope="col" class="num">Tries</th></tr></thead>
+            <tbody id="ops-rows"></tbody>
+          </table>
+        </div>
+      </details>
+    </div>
+  </section>
+
+  <section id="bugs" aria-labelledby="bugs-title">
+    <div class="sec-head">
+      <h2 id="bugs-title">Six bugs, and how they were caught</h2>
+      <p>Each bug is a real mistake that breaks one of Raft's guarantees, and each can be switched on. The sweep runs every bug through 2,000 random seeds, counts how often a check catches it, and shrinks the first failures to a short repro. Press <b>Watch it</b> to replay one above.</p>
+    </div>
+    <div class="card flush">
+      <div class="scroll">
+        <table class="bugs">
+          <thead>
+            <tr><th scope="col">Bug</th><th scope="col">What goes wrong</th><th scope="col" class="num">Seeds that fail</th><th scope="col">Caught by</th><th scope="col">Shrunk repro</th><th scope="col"><span class="sr-only">Replay</span></th></tr>
+          </thead>
+          <tbody id="bug-rows"><tr><td colspan="6" id="bug-note">Loading the sweep results…</td></tr></tbody>
+        </table>
+      </div>
+    </div>
+    <div class="prose">
+      <h3>Why three of them hid</h3>
+      <p id="masking">Three of the bugs hid at first. With one fixed configuration and every feature on, 200 seeds caught the forgotten vote and the Figure 8 bug zero times, and stale reads only twice. Each needs something a fixed mix of faults rarely produces. Stale reads need a leader whose copy of the data is behind: one deposed without noticing, or one just elected that hasn't caught up. <b>CheckQuorum</b> makes a cut-off leader step down within one election timeout, which closes the first window quickly. The forgotten vote needs a crash in the few milliseconds between granting a vote and the end of that election, and random crashes almost never land there. The Figure 8 bug needs a new leader to commit an older entry by counting replicas, but a new leader's <b>no-op entry</b> travels in the same message as the older entries, so they commit through it the safe way. The injected bug leaves the no-op out, as the paper's figure does. <a href="#how">Swarm testing</a> switches features off in some runs, and BUGGIFY crashes servers at the worst moments, such as just after granting a vote. Together they found all three.</p>
+      <p id="masking-data"></p>
+    </div>
+  </section>
+
+  <section id="results" aria-labelledby="results-title">
+    <div class="sec-head">
+      <h2 id="results-title">The correct implementation, under fire</h2>
+      <p>The same sweep with every bug switched off. Each run draws its own cluster, network and faults, then gets four seconds with every fault repaired to show it still makes progress.</p>
+    </div>
+    <div class="kpis" id="sweep-tiles"></div>
+    <p class="note" id="sweep-note"></p>
+    <div class="prose">
+      <h3>It found a bug in my Raft first</h3>
+      <p>The first long sweep crashed: a leader's <code>nextIndex</code> had become <code>NaN</code>. A follower had refused an AppendEntries because the request's term was out of date, and a refusal like that carries no hint about the log. While it was in flight, the leader stepped down and was elected again, in exactly the follower's term. So the old refusal arrived looking like an answer to the new term's request. The fix: every reply names the term of the request it answers, and a leader ignores replies to earlier terms. A random search found a message ordering I would not have thought to write a test for. There is a unit test for it now, in <code>test/raft.test.js</code>.</p>
+    </div>
+  </section>
+
+  <section id="how" aria-labelledby="how-title">
+    <div class="sec-head">
+      <h2 id="how-title">How it works</h2>
+      <p>The approach is FoundationDB's: run the whole distributed system inside one deterministic simulation, attack it, and check everything.</p>
+    </div>
+    <ol class="steps">
+      <li class="card">
+        <h3>One seed</h3>
+        <p>Servers never read a clock or call <code>Math.random</code>. Time, timers, message delays, losses, crashes and client pauses all come from seeded random streams, one per component. Events run in order of time, then class, then the order they were scheduled in, so ties always break the same way. The same seed gives the same run, bit for bit, in Node and in the browser.</p>
+      </li>
+      <li class="card">
+        <h3>A nemesis</h3>
+        <p>Partitions, including a bridge server that both halves can reach. A cut-off leader. Crashes and restarts from disk, quick bounces, lossy periods and clock skew. Faults are plain data, so a failing schedule can be saved, edited and replayed.</p>
+      </li>
+      <li class="card">
+        <h3>Swarm testing and BUGGIFY</h3>
+        <p>Each seed draws its own setup: 3 or 5 servers, network quality, which faults may happen, and which Raft features are on (PreVote, CheckQuorum, ReadIndex, snapshots). BUGGIFY points crash a server at chosen spots in its code, just after it votes or just after a leader appends.</p>
+      </li>
+      <li class="card">
+        <h3>Checks</h3>
+        <p>An observer that sees every server at once checks Raft's safety properties at every step. After the run, the clients' history is checked for linearizability, and once every fault is repaired the cluster must serve requests again.</p>
+      </li>
+      <li class="card">
+        <h3>Shrinking</h3>
+        <p>A failing run is cut down by delta debugging over its fault schedule. Then it is ended soon after the failure and its setup simplified, and each change is kept only if the same check still fails. Repros come out at a few faults and a few seconds.</p>
+      </li>
+    </ol>
+
+    <div class="card flush">
+      <div class="scroll">
+        <table class="checks">
+          <thead><tr><th scope="col">Check</th><th scope="col">The guarantee</th><th scope="col">How it is checked</th></tr></thead>
+          <tbody>
+            <tr><th scope="row">Election safety</th><td>At most one leader per term.</td><td>Every election is recorded by term.</td></tr>
+            <tr><th scope="row">Leader completeness</th><td>A new leader already holds every committed entry.</td><td>Each winner's log is compared with everything applied so far.</td></tr>
+            <tr><th scope="row">Log matching</th><td>Two logs that share an entry's index and term agree on everything before it.</td><td>All pairs of running servers, every 64 events.</td></tr>
+            <tr><th scope="row">State machine safety</th><td>No two servers apply different entries at the same index.</td><td>Every applied entry, and a hash of every installed snapshot.</td></tr>
+            <tr><th scope="row">Linearizability</th><td>Every read and write appears to happen at one instant between its call and its return.</td><td>A Wing and Gong search with Lowe's memoisation, one key at a time. Operations a client gave up on may count as done or not done.</td></tr>
+            <tr><th scope="row">Liveness</th><td>Once faults stop, the cluster serves requests again.</td><td>A request must complete in the second half of the repaired period.</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="prose">
+      <h3>The Raft</h3>
+      <p>Leader election, log replication and snapshots, as in the Raft paper. It adds the extensions from Ongaro's thesis that production systems use: PreVote and CheckQuorum against disruptive servers, fast log backtracking, client sessions so a retried request takes effect once, and ReadIndex for linearizable reads without writing to the log. Each server is a deterministic state machine that reaches the outside world only through the simulator.</p>
+      <h3>References</h3>
+      <ul class="refs">
+        <li>Diego Ongaro and John Ousterhout. <a href="https://raft.github.io/raft.pdf">In Search of an Understandable Consensus Algorithm</a>. USENIX ATC, 2014.</li>
+        <li>Diego Ongaro. <a href="https://github.com/ongardie/dissertation">Consensus: Bridging Theory and Practice</a>. PhD thesis, Stanford, 2014.</li>
+        <li>Jingyu Zhou et al. <a href="https://www.foundationdb.org/files/fdb-paper.pdf">FoundationDB: A Distributed Unbundled Transactional Key Value Store</a>. SIGMOD, 2021.</li>
+        <li>Jeannette Wing and Chun Gong. Testing and Verifying Concurrent Objects. Journal of Parallel and Distributed Computing, 1993.</li>
+        <li>Gavin Lowe. Testing for Linearizability. Concurrency and Computation: Practice and Experience, 2017.</li>
+        <li>Alex Horn and Daniel Kroening. Faster Linearizability Checking via P-Compositionality. FORTE, 2015.</li>
+        <li>Alex Groce, Chaoqiang Zhang, Eric Eide, Yang Chen and John Regehr. Swarm Testing. ISSTA, 2012.</li>
+        <li>Andreas Zeller and Ralf Hildebrandt. Simplifying and Isolating Failure-Inducing Input. IEEE Transactions on Software Engineering, 2002.</li>
+        <li>Kyle Kingsbury's <a href="https://jepsen.io/">Jepsen</a> analyses, and Anish Athalye's <a href="https://github.com/anishathalye/porcupine">Porcupine</a> checker.</li>
+      </ul>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <p>Plain JavaScript, no dependencies. <a href="https://github.com/NovaIMario/raft-sim">Source on GitHub</a>, with the tests and the sweep behind every number here.</p>
+</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

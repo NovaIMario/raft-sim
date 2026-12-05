@@ -1,0 +1,9 @@
+{
+  "name": "raft-sim",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "test": "node --test",
+    "sweep": "node scripts/sweep.mjs"
+  }
+}

@@ -1,0 +1,66 @@
+name: Test, fuzz and deploy
+
+# Every push: run the tests and deploy the site. Every night: run 3,000 swarm seeds nobody has
+# tried before against the correct implementation; the run fails, with a shrunk repro in its log,
+# if any check breaks.
+on:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "40 3 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: Tests (Raft rules, linearizability checker, simulator, pinned bug seeds and repros)
+        run: node --test
+
+  fuzz:
+    if: github.event_name != 'push'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+      - name: 3,000 new swarm seeds against the correct implementation
+        run: node scripts/sweep.mjs --fuzz --seeds 3000
+
+  build:
+    if: github.event_name != 'schedule'
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Assemble the site
+        run: mkdir _site && cp -r index.html style.css js data _site/
+      - uses: actions/configure-pages@v6
+      - uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v5
