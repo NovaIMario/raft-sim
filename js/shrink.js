@@ -53,7 +53,9 @@ export function shrink(cfg, kind, { maxRuns = 250 } = {}) {
   let best = explicit(cfg);
   let bestFail = failure(runCase(best), kind);
   if (!bestFail) throw new Error(`the configuration does not fail with ${kind}`);
-  const before = { faults: best.faults.length, duration: best.duration, clients: best.clients };
+  const body = c => c.faults.filter(f => f.kind !== 'heal-all');
+  // the final heal-all ends every schedule and is not counted as a fault, before or after
+  const before = { faults: body(best).length, duration: best.duration, clients: best.clients };
 
   // try a candidate; keep it if it still fails the same way
   const attempt = cand => {
@@ -66,7 +68,6 @@ export function shrink(cfg, kind, { maxRuns = 250 } = {}) {
     return true;
   };
   const withFaults = (c, faults) => ({ ...c, faults: [...faults, { at: c.duration, kind: 'heal-all' }] });
-  const body = c => c.faults.filter(f => f.kind !== 'heal-all');
 
   // 1. stop the run soon after the failure (not for liveness, which needs the whole repaired period)
   const cut = () => {

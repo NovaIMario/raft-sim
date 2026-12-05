@@ -28,12 +28,12 @@ From [`scripts/sweep.mjs`](scripts/sweep.mjs), stored in [`data/results.json`](d
 
 | Bug | Seeds that catch it | First seed | Caught by | Shrunk repro |
 |---|---:|---:|---|---|
-| Stale reads: the leader skips ReadIndex (`staleReads`) | 313 | 8 | linearizability | 19 faults → 3, 2.0 s |
-| Retried requests applied twice (`noDedup`) | 1,760 | 1 | linearizability | 11 faults → 0, 2.1 s (message loss and duplicates are enough) |
-| The vote is not saved to disk (`forgetVote`) | 13 | 179 | election safety | 14 faults → 0, 0.6 s (one BUGGIFY crash just after a vote) |
-| Votes skip the log check (`noLogCheck`) | 983 | 3 | leader completeness | 8 faults → 3, 5.0 s |
-| Commit by counting replicas, Figure 8 (`commitOldTerms`) | 3 | 319 | leader completeness | 8 faults → 1, 10.4 s |
-| Truncating entries that match (`truncateOnAppend`) | 1,634 | 1 | leader completeness, liveness, runaway | 10 faults → 0, 3.0 s |
+| Stale reads: the leader skips ReadIndex (`staleReads`) | 313 | 8 | linearizability | 18 faults → 3, 2.0 s |
+| Retried requests applied twice (`noDedup`) | 1,760 | 1 | linearizability | 10 faults → 0, 2.1 s (message loss and duplicates are enough) |
+| The vote is not saved to disk (`forgetVote`) | 13 | 179 | election safety | 13 faults → 0, 0.6 s (one BUGGIFY crash just after a vote) |
+| Votes skip the log check (`noLogCheck`) | 983 | 3 | leader completeness | 7 faults → 3, 5.0 s |
+| Commit by counting replicas, Figure 8 (`commitOldTerms`) | 3 | 319 | leader completeness | 7 faults → 1, 10.4 s |
+| Truncating entries that match (`truncateOnAppend`) | 1,634 | 1 | leader completeness, liveness, runaway | 9 faults → 0, 3.0 s |
 
 The pinned seeds and the shrunk repros are regression tests ([`test/bugs.test.js`](test/bugs.test.js)). Each repro must still fail the same way, at the same simulated millisecond, and must pass with its bug switched off.
 
