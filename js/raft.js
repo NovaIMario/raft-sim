@@ -425,12 +425,18 @@ export class RaftNode {
     // found this one: the stale refusal has no conflict index, and nextIndex became NaN)
     if (this.role !== LEADER || m.term !== this.term || m.reqTerm !== this.term) return;
     this.heardFromFollower(from, m.round);
+    // Only a reply that tells the leader something new sends the follower more. A duplicated or
+    // out-of-date reply used to send another batch too, starting a second copy of the stream that
+    // catches a follower up. With the network duplicating messages, the copies multiplied: after a
+    // long partition healed, the servers exchanged 257,000 messages in under a second and the run
+    // never ended (the nightly fuzz found it, seed 2079302579). The heartbeat retries anything lost.
     if (m.success) {
-      if (m.match > this.matchIndex[from]) this.matchIndex[from] = m.match;
+      const advanced = m.match > this.matchIndex[from];
+      if (advanced) this.matchIndex[from] = m.match;
       this.nextIndex[from] = this.matchIndex[from] + 1;
       this.maybeCommit();
       this.checkReads();
-      if (this.nextIndex[from] <= this.lastIndex()) this.sendAppend(from);
+      if (advanced && this.nextIndex[from] <= this.lastIndex()) this.sendAppend(from);
       return;
     }
     let next = m.conflictIndex;
@@ -440,9 +446,14 @@ export class RaftNode {
       while (i > this.snapIndex && this.termAt(i) > m.conflictTerm) i--;
       if (this.termAt(i) === m.conflictTerm) next = i + 1;
     }
-    this.nextIndex[from] = Math.max(this.matchIndex[from] + 1, Math.min(next, this.lastIndex() + 1));
+    next = Math.max(this.matchIndex[from] + 1, Math.min(next, this.lastIndex() + 1));
     this.checkReads();
-    this.sendAppend(from);
+    // a refusal moves the probe back; one that doesn't (a duplicate, or a reply to an older probe)
+    // is ignored rather than probing twice
+    if (next < this.nextIndex[from]) {
+      this.nextIndex[from] = next;
+      this.sendAppend(from);
+    }
   }
 
   onSnapshot(from, m) {
@@ -477,11 +488,12 @@ export class RaftNode {
     }
     if (this.role !== LEADER || m.term !== this.term || m.reqTerm !== this.term) return;
     this.heardFromFollower(from, m.round);
-    if (m.index > this.matchIndex[from]) this.matchIndex[from] = m.index;
+    const advanced = m.index > this.matchIndex[from]; // as for appends: only news sends more
+    if (advanced) this.matchIndex[from] = m.index;
     this.nextIndex[from] = this.matchIndex[from] + 1;
     this.maybeCommit();
     this.checkReads();
-    if (this.nextIndex[from] <= this.lastIndex()) this.sendAppend(from);
+    if (advanced && this.nextIndex[from] <= this.lastIndex()) this.sendAppend(from);
   }
 
   // ---------- commitment ----------

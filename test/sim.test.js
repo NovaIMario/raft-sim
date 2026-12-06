@@ -100,3 +100,22 @@ test('the correct implementation survives 150 random swarm runs', () => {
   }
   assert.deepEqual(failures, []);
 });
+
+test('a long partition heals without a message storm', () => {
+  // The shrunk repro of the first failure the nightly fuzz found (seed 2079302579): two servers
+  // cut off for 6.6 seconds while the rest carry on. When the partition healed, duplicated replies
+  // multiplied the streams catching them up until the run passed 300,000 events.
+  const sim = new Sim({
+    seed: 2079302579, nodes: 5, clients: 3, keys: ['x'], duration: 8000, heal: 1300,
+    faults: [{ at: 1391, kind: 'partition', groups: [['S5', 'S2'], ['S4', 'S1', 'S3']] }, { at: 8000, kind: 'heal-all' }],
+    net: { min: 3, max: 6, drop: 0, dup: 0.03, slow: 0, slowMax: 400 },
+    client: { timeout: 220, giveUp: 2000, think: 40, gets: 40, puts: 30 },
+    raft: { electionMin: 150, electionMax: 300, heartbeat: 50, maxBatch: 4, snapshotEvery: 0, preVote: true, checkQuorum: true, readIndex: false, bugs: {} },
+  }).run();
+  assert.deepEqual(sim.violations, []);
+  assert.ok(sim.stats.events < 50000, `${sim.stats.events} events`);
+  // 550 entries behind when it healed; one stream of batches of four gets them most of the way
+  // back in the 1.3 seconds left, while the clients keep writing
+  const applied = sim.ids.map(id => sim.nodes[id].lastApplied);
+  assert.ok(Math.min(...applied) >= 0.9 * Math.max(...applied), `the cut-off servers are catching up: ${applied}`);
+});

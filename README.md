@@ -22,41 +22,49 @@
 
 From [`scripts/sweep.mjs`](scripts/sweep.mjs), stored in [`data/results.json`](data/results.json).
 
-**The correct implementation:** 1,000 swarm seeds, **0 violations.** That covers 3.3 simulated hours and 9.0 million events. 386,362 client operations were checked for linearizability, plus 701 indeterminate ones. The runs survived 9,626 crashes and 20,106 elections, at about 23 ms per run. Every night, CI runs 3,000 seeds nobody has tried before.
+**The correct implementation:** 1,000 swarm seeds, **0 violations.** That covers 3.3 simulated hours and 7.7 million events. 384,295 client operations were checked for linearizability, plus 609 indeterminate ones. The runs survived 9,628 crashes and 20,187 elections, at about 14 ms per run. Every night, CI runs 3,000 seeds nobody has tried before.
 
-**Six injected bugs**, each a real mistake that breaks one of Raft's guarantees, each run through 2,000 swarm seeds:
+**Six injected bugs**, each a real mistake that breaks one of Raft's guarantees, each run through 5,000 swarm seeds:
 
 | Bug | Seeds that catch it | First seed | Caught by | Shrunk repro |
 |---|---:|---:|---|---|
-| Stale reads: the leader skips ReadIndex (`staleReads`) | 313 | 8 | linearizability | 18 faults → 3, 2.0 s |
-| Retried requests applied twice (`noDedup`) | 1,760 | 1 | linearizability | 10 faults → 0, 2.1 s (message loss and duplicates are enough) |
-| The vote is not saved to disk (`forgetVote`) | 13 | 179 | election safety | 13 faults → 0, 0.6 s (one BUGGIFY crash just after a vote) |
-| Votes skip the log check (`noLogCheck`) | 983 | 3 | leader completeness | 7 faults → 3, 5.0 s |
-| Commit by counting replicas, Figure 8 (`commitOldTerms`) | 3 | 319 | leader completeness | 7 faults → 1, 10.4 s |
-| Truncating entries that match (`truncateOnAppend`) | 1,634 | 1 | leader completeness, liveness, runaway | 9 faults → 0, 3.0 s |
+| Stale reads: the leader skips ReadIndex (`staleReads`) | 767 | 13 | linearizability | 9 faults → 3, 7.4 s |
+| Retried requests applied twice (`noDedup`) | 4,402 | 1 | linearizability | 9 faults → 0, 1.3 s (lost and slow messages are enough) |
+| The vote is not saved to disk (`forgetVote`) | 41 | 45 | election safety | 13 faults → 0, 0.6 s (one BUGGIFY crash just after a vote) |
+| Votes skip the log check (`noLogCheck`) | 2,447 | 2 | leader completeness, state machine safety | 9 faults → 0, 1.9 s |
+| Commit by counting replicas, Figure 8 (`commitOldTerms`) | 3 | 2,170 | leader completeness | 10 faults → 4, 3.4 s |
+| Truncating entries that match (`truncateOnAppend`) | 4,201 | 1 | leader completeness, liveness, state machine safety | 10 faults → 0, 12 s |
 
 The pinned seeds and the shrunk repros are regression tests ([`test/bugs.test.js`](test/bugs.test.js)). Each repro must still fail the same way, at the same simulated millisecond, and must pass with its bug switched off.
 
-### Three bugs hid from a fixed mix of faults
+### Three bugs were hard to catch with a fixed mix of faults
 
-With one fixed configuration and every feature on, 200 seeds caught the forgotten vote and the Figure 8 bug zero times, and stale reads twice. Each needs something a fixed mix rarely produces:
+Over 5,000 seeds, one fixed configuration with every feature on never caught the forgotten vote or the Figure 8 bug, and caught stale reads 165 times. Swarm testing caught them 41, 3 and 767 times. Each needs something a fixed mix rarely produces:
 
-- **Stale reads** need a leader whose copy of the data is behind: one deposed without noticing, or one just elected that hasn't caught up. CheckQuorum makes a cut-off leader step down within one election timeout, which closes the first window quickly. Of the 313 seeds that caught the bug, 41% ran without CheckQuorum, against 25% of all seeds. None ran without ReadIndex, because then reads go through the log and never reach the bug.
-- **The forgotten vote** needs a crash in the few milliseconds between granting a vote and the end of that election, and random crashes almost never land there. All 13 seeds that caught it had BUGGIFY's after-vote crash armed, against 36% of all seeds.
+- **Stale reads** need a leader whose copy of the data is behind: one deposed without noticing, or one just elected that hasn't caught up. CheckQuorum makes a cut-off leader step down within one election timeout, which closes the first window quickly. Of the 767 seeds that caught the bug, 38% ran without CheckQuorum, against 25% of all seeds. None ran without ReadIndex, because then reads go through the log and never reach the bug.
+- **The forgotten vote** needs a crash in the few milliseconds between granting a vote and the end of that election, and random crashes almost never land there. All 41 seeds that caught it had BUGGIFY's after-vote crash armed, against 35% of all seeds.
 - **The Figure 8 bug** needs a new leader to commit an older entry by counting replicas. But a new leader's no-op entry travels in the same message as the older entries, so they commit through it the safe way. The injected bug leaves the no-op out, as the paper's figure does.
 
-Swarm testing, which switches features off in some runs, and BUGGIFY, which crashes servers at the worst moments, found all three.
+Swarm testing, which switches features off in some runs, and BUGGIFY, which crashes servers at the worst moments, found all three. The Figure 8 bug is still rare, though, and 3 catches are too few to show which features it needs.
 
 ### It found a bug in my Raft first
 
 The first long sweep crashed: a leader's `nextIndex` had become `NaN`. A follower had refused an AppendEntries because the request's term was out of date, and a refusal like that carries no hint about the log. While it was in flight, the leader stepped down and was elected again, in exactly the follower's term. So the old refusal arrived looking like an answer to the new term's request. The fix: every reply names the term of the request it answers (`reqTerm`), and a leader ignores replies to earlier terms. A random search found a message ordering I would not have thought to write a test for. It has a unit test now.
+
+### The nightly fuzz found another
+
+The first nightly run on fresh seeds failed. Seed 2,079,302,579 was still going after 300,000 events, where healthy runs need under 50,000. Shrunk, it took one partition: two of five servers were cut off for 6.6 seconds and came back 550 entries behind. The leader caught each one up a batch at a time, and every successful reply sent the next batch. But this run's network duplicated 3% of messages, and when a reply arrived twice, both copies sent a batch. Now two streams were catching up the same server, and each further duplicate split one again, so their number grew exponentially. In the 0.87 simulated seconds after the partition healed, the servers exchanged 257,000 messages, against about 1,000 a second before.
+
+The fix: a reply sends more only if it moves the follower's match index forward, and a refusal probes again only if it moves the probe back. A lost batch waits for the next heartbeat. Broadcasts and heartbeats had been starting spare streams the same way, so the fix also cut the messages sent across the 1,000 sweep seeds by 15%, with about the same number of client operations completed. A unit test and the shrunk repro guard it now.
+
+The fix changed the timing of every run, and that moved the rarest bug. About one seed in 1,000 catches the Figure 8 bug, and its catches in the first 2,000 seeds went from 3 to none. Over 8,000 seeds it was caught 12 times before the fix and 7 after, too few to tell apart. So the sweep now runs 5,000 seeds per bug instead of 2,000.
 
 ## Running it
 
 Node 20 or later, no install step.
 
 ```sh
-node --test                                  # 47 tests: Raft rules, checker, simulator, bug seeds
+node --test                                  # 49 tests: Raft rules, checker, simulator, bug seeds
 node scripts/sweep.mjs                       # the full sweep (about 10 minutes); writes data/results.json
 node scripts/sweep.mjs --fuzz --seeds 3000   # new seeds only; exits 1 with a shrunk repro on a failure
 ```
@@ -67,10 +75,10 @@ Replay any seed, with or without a bug:
 import { runCase } from './js/run.js';
 import { swarm } from './js/swarm.js';
 
-const cfg = swarm(179);
+const cfg = swarm(45);
 cfg.raft.bugs = { forgetVote: true };
 console.log(runCase(cfg).violations);
-// [{ kind: 'election-safety', time: 1064, detail: 'S2 and S4 were both elected leader in term 2' }]
+// [{ kind: 'election-safety', time: 6996, detail: 'S1 and S3 were both elected leader in term 2' }]
 ```
 
 The site is static: serve the folder with any web server and open `index.html`. Scenario links work too, such as `#bug-forgetVote/274` or `#chaos/42`.

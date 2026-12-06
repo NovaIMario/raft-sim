@@ -168,7 +168,7 @@
   <section id="bugs" aria-labelledby="bugs-title">
     <div class="sec-head">
       <h2 id="bugs-title">Six bugs, and how they were caught</h2>
-      <p>Each bug is a real mistake that breaks one of Raft's guarantees, and each can be switched on. The sweep runs every bug through 2,000 random seeds, counts how often a check catches it, and shrinks the first failures to a short repro. Press <b>Watch it</b> to replay one above.</p>
+      <p>Each bug is a real mistake that breaks one of Raft's guarantees, and each can be switched on. The sweep runs every bug through 5,000 random seeds, counts how often a check catches it, and shrinks the first failures to a short repro. Press <b>Watch it</b> to replay one above.</p>
     </div>
     <div class="card flush">
       <div class="scroll">
@@ -181,8 +181,8 @@
       </div>
     </div>
     <div class="prose">
-      <h3>Why three of them hid</h3>
-      <p id="masking">Three of the bugs hid at first. With one fixed configuration and every feature on, 200 seeds caught the forgotten vote and the Figure 8 bug zero times, and stale reads only twice. Each needs something a fixed mix of faults rarely produces. Stale reads need a leader whose copy of the data is behind: one deposed without noticing, or one just elected that hasn't caught up. <b>CheckQuorum</b> makes a cut-off leader step down within one election timeout, which closes the first window quickly. The forgotten vote needs a crash in the few milliseconds between granting a vote and the end of that election, and random crashes almost never land there. The Figure 8 bug needs a new leader to commit an older entry by counting replicas, but a new leader's <b>no-op entry</b> travels in the same message as the older entries, so they commit through it the safe way. The injected bug leaves the no-op out, as the paper's figure does. <a href="#how">Swarm testing</a> switches features off in some runs, and BUGGIFY crashes servers at the worst moments, such as just after granting a vote. Together they found all three.</p>
+      <h3>Why three of them were hard to catch</h3>
+      <p id="masking">Over 5,000 seeds, one fixed configuration with every feature on never caught the forgotten vote or the Figure 8 bug, and caught stale reads 165 times, against 41, 3 and 767 times under swarm testing. Each needs something a fixed mix of faults rarely produces. Stale reads need a leader whose copy of the data is behind: one deposed without noticing, or one just elected that hasn't caught up. <b>CheckQuorum</b> makes a cut-off leader step down within one election timeout, which closes the first window quickly. The forgotten vote needs a crash in the few milliseconds between granting a vote and the end of that election, and random crashes almost never land there. The Figure 8 bug needs a new leader to commit an older entry by counting replicas, but a new leader's <b>no-op entry</b> travels in the same message as the older entries, so they commit through it the safe way. The injected bug leaves the no-op out, as the paper's figure does. <a href="#how">Swarm testing</a> switches features off in some runs, and BUGGIFY crashes servers at the worst moments, such as just after granting a vote. Together they found all three.</p>
       <p id="masking-data"></p>
     </div>
   </section>
@@ -197,6 +197,8 @@
     <div class="prose">
       <h3>It found a bug in my Raft first</h3>
       <p>The first long sweep crashed: a leader's <code>nextIndex</code> had become <code>NaN</code>. A follower had refused an AppendEntries because the request's term was out of date, and a refusal like that carries no hint about the log. While it was in flight, the leader stepped down and was elected again, in exactly the follower's term. So the old refusal arrived looking like an answer to the new term's request. The fix: every reply names the term of the request it answers, and a leader ignores replies to earlier terms. A random search found a message ordering I would not have thought to write a test for. There is a unit test for it now, in <code>test/raft.test.js</code>.</p>
+      <h3>The nightly fuzz found another</h3>
+      <p>The first nightly run on fresh seeds failed: one seed was still going after 300,000 events, where healthy runs need under 50,000. Shrunk, it took one partition. Two of five servers were cut off for 6.6 seconds and came back 550 entries behind. The leader caught each one up a batch at a time, and every successful reply sent the next batch. When the network delivered a reply twice, both copies sent a batch, so two streams were now catching up the same server, and each further duplicate split one again. In the 0.87 seconds after the partition healed, the servers exchanged 257,000 messages. Now a reply sends more only if it moves the follower's match index forward, and a lost batch waits for the next heartbeat. Broadcasts and heartbeats had been starting spare streams the same way, so the fix also cut the messages sent across the sweep by 15%.</p>
     </div>
   </section>
 

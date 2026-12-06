@@ -9,11 +9,11 @@ import { BUGS } from '../js/raft.js';
 // The first swarm seed that catches each injected bug (from scripts/sweep.mjs). If a change to the
 // simulator or to Raft moves these, the sweep has to be rerun and this table updated.
 const PINNED = {
-  staleReads: [8, 'linearizability'],
+  staleReads: [13, 'linearizability'],
   noDedup: [1, 'linearizability'],
-  forgetVote: [179, 'election-safety'],
-  noLogCheck: [3, 'leader-completeness'],
-  commitOldTerms: [319, 'leader-completeness'],
+  forgetVote: [45, 'election-safety'],
+  noLogCheck: [2, 'leader-completeness'],
+  commitOldTerms: [2170, 'leader-completeness'],
   truncateOnAppend: [1, 'leader-completeness'],
 };
 

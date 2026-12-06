@@ -183,3 +183,31 @@ test('a follower installs a snapshot and keeps the log that follows it', () => {
   assert.equal(f.commitIndex, 2);
   assert.deepEqual(h.last(), { type: 'ISR', term: 1, reqTerm: 1, index: 2, round: 1 });
 });
+
+test('a duplicated or out-of-date reply sends the follower nothing more', () => {
+  // Every successful reply used to send the next batch, so each duplicated reply started another
+  // copy of the stream that catches a follower up. With the network duplicating messages the
+  // copies multiplied (the nightly fuzz found a run that exchanged 257,000 messages in under a
+  // second, once a long partition healed).
+  const h = harness(['S1', 'S2', 'S3'], { maxBatch: 2 });
+  const n = h.make('S1');
+  n.receive('S2', ae(1, 0, 0, [e(1), e(1), e(1), e(1)]));
+  h.tick(1000);
+  timeout(n);
+  n.receive('S2', { type: 'RVR', pre: false, term: 2, granted: true });
+  assert.equal(n.role, LEADER); // four entries from term 1, then the new leader's no-op at 5
+  const probes = () => h.out.filter(o => o.to === 'S3' && o.msg.type === 'AE').map(o => o.msg.prevIndex);
+  h.out.length = 0;
+  const refusal = { type: 'AER', term: 2, reqTerm: 2, success: false, conflictIndex: 2, conflictTerm: -1, round: 1 };
+  n.receive('S3', refusal);
+  n.receive('S3', { ...refusal }); // delivered twice
+  assert.deepEqual(probes(), [1], 'one probe back to where S3 log ends');
+  const ok = match => ({ type: 'AER', term: 2, reqTerm: 2, success: true, match, round: 1 });
+  n.receive('S3', ok(3));
+  n.receive('S3', ok(3)); // twice again
+  n.receive('S3', ok(2)); // and a late reply to an older batch
+  assert.deepEqual(probes(), [1, 3], 'one next batch, not three');
+  n.receive('S3', ok(5));
+  assert.deepEqual(probes(), [1, 3], 'caught up: nothing more to send');
+  assert.equal(n.matchIndex.S3, 5);
+});

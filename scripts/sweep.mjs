@@ -1,6 +1,6 @@
 // Seed sweeps.
 //
-//   node scripts/sweep.mjs [--seeds 1000] [--bug-seeds 2000]
+//   node scripts/sweep.mjs [--seeds 1000] [--bug-seeds 5000]
 //       The correct implementation over swarm seeds 1..seeds, then each injected bug over seeds
 //       1..bug-seeds: how often it is found, by which check, and its first failures shrunk to short
 //       repros for the visualiser. Writes data/results.json.
@@ -23,7 +23,8 @@ const opt = (name, def) => {
 const fuzz = args.includes('--fuzz');
 const seeds = opt('seeds', fuzz ? 3000 : 1000);
 const from = opt('from', fuzz ? Math.floor(Date.now() / 86400000) * 100000 : 1);
-const bugSeeds = opt('bug-seeds', 2000);
+// the rarest bug, Figure 8, is caught by about one seed in 1,000: 2,000 seeds could miss it
+const bugSeeds = opt('bug-seeds', 5000);
 const t0 = performance.now();
 const pct = (xs, p) => xs[Math.min(xs.length - 1, Math.floor(p * xs.length))];
 
